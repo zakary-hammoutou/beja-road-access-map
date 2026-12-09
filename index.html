@@ -1,0 +1,1119 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="initial-scale=1,user-scalable=no,maximum-scale=1,width=device-width">
+        <meta name="mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <link rel="stylesheet" href="css/leaflet.css">
+        <link rel="stylesheet" href="css/L.Control.Layers.Tree.css">
+        <link rel="stylesheet" href="css/qgis2web.css">
+        <link rel="stylesheet" href="css/leaflet.photon.css">
+        <link rel="stylesheet" href="./custom_code/custom.css">
+        <style>
+        html, body, #map {
+            width: 100%;
+            height: 100%;
+            padding: 0;
+            margin: 0;
+        }
+        </style>
+        <title>Béja road access and network vulnerability</title>
+    </head>
+    <body>
+        <div id="map">
+        </div>
+        <script src="js/qgis2web_expressions.js"></script>
+        <script src="js/leaflet.js"></script>
+        <script src="js/L.Control.Layers.Tree.min.js"></script>
+        <script src="js/leaflet-svg-shape-markers.min.js"></script>
+        <script src="js/leaflet.rotatedMarker.js"></script>
+        <script src="js/leaflet.pattern.js"></script>
+        <script src="js/leaflet-hash.js"></script>
+        <script src="js/Autolinker.min.js"></script>
+        <script src="js/rbush.min.js"></script>
+        <script src="js/labelgun.min.js"></script>
+        <script src="js/labels.js"></script>
+        <script src="js/leaflet.photon.js"></script>
+        <script src="data/S8Delegationsmeanaccessgapm_1.js"></script>
+        <script src="data/Mappedroadnetworkcontext_2.js"></script>
+        <script src="data/Urbanzones_3.js"></script>
+        <script src="data/S1Accessconnectorsestimated_4.js"></script>
+        <script src="data/S1Zonesoffthelargestcomponent_5.js"></script>
+        <script src="data/S1Accessgapofurbanzonesm_6.js"></script>
+        <script src="data/Unverifiedshortcuthypotheses_7.js"></script>
+        <script src="data/S7S8hubandS6removedjunction_8.js"></script>
+        <script src="data/S2Importantjunctions_9.js"></script>
+        <script src="data/S6Criticalroadsections_10.js"></script>
+        <script>
+        var map = L.map('map', {
+            zoomControl:false, maxZoom:19, minZoom:1
+        }).fitBounds([[36.325454894111765,8.87120235500129],[37.16843302632466,9.890030604555902]]);
+        var hash = new L.Hash(map);
+        map.attributionControl.setPrefix('<a href="https://github.com/qgis2web/qgis2web" target="_blank">qgis2web</a> &middot; <a href="https://leafletjs.com" title="A JS library for interactive maps">Leaflet</a> &middot; <a href="https://qgis.org">QGIS</a>');
+        var autolinker = new Autolinker({truncate: {length: 30, location: 'smart'}});
+        // remove popup's row if "visible-with-data"
+        function removeEmptyRowsFromPopupContent(content, feature) {
+         var tempDiv = document.createElement('div');
+         tempDiv.innerHTML = content;
+         var rows = tempDiv.querySelectorAll('tr');
+         for (var i = 0; i < rows.length; i++) {
+             var td = rows[i].querySelector('td.visible-with-data');
+             var key = td ? td.id : '';
+             if (td && td.classList.contains('visible-with-data') && feature.properties[key] == null) {
+                 rows[i].parentNode.removeChild(rows[i]);
+             }
+         }
+         return tempDiv.innerHTML;
+        }
+        // modify popup if contains media
+        function addClassToPopupIfMedia(content, popup) {
+            var tempDiv = document.createElement('div');
+            tempDiv.innerHTML = content;
+            var imgTd = tempDiv.querySelector('td img');
+            if (imgTd) {
+                var src = imgTd.getAttribute('src');
+                if (/\.(jpg|jpeg|png|gif|bmp|webp|avif)$/i.test(src)) {
+                    popup._contentNode.classList.add('media');
+                    var img = popup._contentNode.querySelector('td img');
+                    if (img) {
+                        // If already loaded (cache), update immediately
+                        if (img.complete && img.naturalHeight > 0) {
+                            popup.update();
+                        } else {
+                            img.addEventListener('load', function() {
+                                popup.update();
+                            });
+                            img.addEventListener('error', function() {
+                                popup.update();
+                            });
+                        }
+                    }
+                } else if (/\.(mp3|wav|ogg|aac)$/i.test(src)) {
+                    var audio = document.createElement('audio');
+                    audio.controls = true;
+                    audio.src = src;
+                    imgTd.parentNode.replaceChild(audio, imgTd);
+                    popup._contentNode.classList.add('media');
+                    setTimeout(function() {
+                        popup.setContent(tempDiv.innerHTML);
+                        popup.update();
+                    }, 10);
+                } else if (/\.(mp4|webm|ogg|mov)$/i.test(src)) {
+                    var video = document.createElement('video');
+                    video.controls = true;
+                    video.src = src;
+                    video.style.width = "400px";
+                    video.style.height = "300px";
+                    video.style.maxHeight = "60vh";
+                    video.style.maxWidth = "60vw";
+                    imgTd.parentNode.replaceChild(video, imgTd);
+                    popup._contentNode.classList.add('media');
+                    // Aggiorna il popup quando il video carica i metadati
+                    video.addEventListener('loadedmetadata', function() {
+                        popup.update();
+                    });
+                    setTimeout(function() {
+                        popup.setContent(tempDiv.innerHTML);
+                        popup.update();
+                    }, 10);
+                } else {
+                    popup._contentNode.classList.remove('media');
+                }
+            } else {
+                popup._contentNode.classList.remove('media');
+            }
+        }
+        var title = new L.Control({'position':'bottomleft'});
+        title.onAdd = function (map) {
+            this._div = L.DomUtil.create('div', 'info');
+            this.update();
+            return this._div;
+        };
+        title.update = function () {
+            this._div.innerHTML = '<h2>Béja road access and network vulnerability</h2>';
+        };
+        title.addTo(map);
+        var abstract = new L.Control({'position':'bottomleft'});
+        abstract.onAdd = function (map) {
+            this._div = L.DomUtil.create('div',
+            'leaflet-control abstract');
+            this._div.id = 'abstract'
+                this._div.setAttribute("onmouseenter", "abstract.show()");
+                this._div.setAttribute("onmouseleave", "abstract.hide()");
+                this.hide();
+                return this._div;
+            };
+            abstract.hide = function () {
+                this._div.classList.remove("abstractUncollapsed");
+                this._div.classList.add("abstract");
+                this._div.innerHTML = 'i'
+            }
+            abstract.show = function () {
+                this._div.classList.remove("abstract");
+                this._div.classList.add("abstractUncollapsed");
+                this._div.innerHTML = 'Source: supplied Béja layers (EPSG:32632); roads as a 2D noded graph. Fill from white to green: mean access gap of each delegation in m. Dotted brown lines: estimated straight access from a zone to the nearest mapped road, not roads. Purple dashed lines: unverified shortcut hypotheses (at most 10 km apart in a straight line, mapped trip at least 1.5 times that distance), not roads.';
+        };
+        abstract.addTo(map);
+        var zoomControl = L.control.zoom({
+            position: 'topleft'
+        }).addTo(map);
+        var bounds_group = new L.featureGroup([]);
+        function setBounds() {
+        }
+        map.createPane('pane_OpenStreetMap_0');
+        map.getPane('pane_OpenStreetMap_0').style.zIndex = 400;
+        var layer_OpenStreetMap_0 = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            pane: 'pane_OpenStreetMap_0',
+            opacity: 1.0,
+            attribution: '<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>',
+            minZoom: 1,
+            maxZoom: 19,
+            minNativeZoom: 0,
+            maxNativeZoom: 19
+        });
+        layer_OpenStreetMap_0;
+        map.addLayer(layer_OpenStreetMap_0);
+        function pop_S8Delegationsmeanaccessgapm_1(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Delegation code</th>\
+                        <td class="visible-with-data" id="delegation_code">' + (feature.properties['delegation_code'] !== null ? autolinker.link(String(feature.properties['delegation_code']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Delegation</th>\
+                        <td class="visible-with-data" id="delegation">' + (feature.properties['delegation'] !== null ? autolinker.link(String(feature.properties['delegation']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Urban zones</th>\
+                        <td class="visible-with-data" id="n_zones">' + (feature.properties['n_zones'] !== null ? autolinker.link(String(feature.properties['n_zones']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Mean access gap</th>\
+                        <td class="visible-with-data" id="access_label">' + (feature.properties['access_label'] !== null ? autolinker.link(String(feature.properties['access_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Mean hub trip</th>\
+                        <td class="visible-with-data" id="hub_label">' + (feature.properties['hub_label'] !== null ? autolinker.link(String(feature.properties['hub_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Connectivity</th>\
+                        <td class="visible-with-data" id="main_label">' + (feature.properties['main_label'] !== null ? autolinker.link(String(feature.properties['main_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">S6 tested section</th>\
+                        <td class="visible-with-data" id="s6_label">' + (feature.properties['s6_label'] !== null ? autolinker.link(String(feature.properties['s6_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_S8Delegationsmeanaccessgapm_1_0(feature) {
+            if (feature.properties['mean_access_m'] >= 10.000000 && feature.properties['mean_access_m'] <= 20.000000 ) {
+                return {
+                pane: 'pane_S8Delegationsmeanaccessgapm_1',
+                opacity: 1,
+                color: 'rgba(70,70,70,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(237,248,251,0.7450980392156863)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['mean_access_m'] >= 20.000000 && feature.properties['mean_access_m'] <= 30.000000 ) {
+                return {
+                pane: 'pane_S8Delegationsmeanaccessgapm_1',
+                opacity: 1,
+                color: 'rgba(70,70,70,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(178,226,226,0.7450980392156863)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['mean_access_m'] >= 30.000000 && feature.properties['mean_access_m'] <= 40.000000 ) {
+                return {
+                pane: 'pane_S8Delegationsmeanaccessgapm_1',
+                opacity: 1,
+                color: 'rgba(70,70,70,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(102,194,164,0.7450980392156863)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['mean_access_m'] >= 40.000000 && feature.properties['mean_access_m'] <= 50.000000 ) {
+                return {
+                pane: 'pane_S8Delegationsmeanaccessgapm_1',
+                opacity: 1,
+                color: 'rgba(70,70,70,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(44,162,95,0.7450980392156863)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['mean_access_m'] >= 50.000000 && feature.properties['mean_access_m'] <= 110.000000 ) {
+                return {
+                pane: 'pane_S8Delegationsmeanaccessgapm_1',
+                opacity: 1,
+                color: 'rgba(70,70,70,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(0,109,44,0.7450980392156863)',
+                interactive: true,
+            }
+            }
+        }
+        map.createPane('pane_S8Delegationsmeanaccessgapm_1');
+        map.getPane('pane_S8Delegationsmeanaccessgapm_1').style.zIndex = 401;
+        map.getPane('pane_S8Delegationsmeanaccessgapm_1').style['mix-blend-mode'] = 'normal';
+        var layer_S8Delegationsmeanaccessgapm_1 = new L.geoJson(json_S8Delegationsmeanaccessgapm_1, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_S8Delegationsmeanaccessgapm_1',
+            layerName: 'layer_S8Delegationsmeanaccessgapm_1',
+            pane: 'pane_S8Delegationsmeanaccessgapm_1',
+            onEachFeature: pop_S8Delegationsmeanaccessgapm_1,
+            style: style_S8Delegationsmeanaccessgapm_1_0,
+        });
+        bounds_group.addLayer(layer_S8Delegationsmeanaccessgapm_1);
+        map.addLayer(layer_S8Delegationsmeanaccessgapm_1);
+        function pop_Mappedroadnetworkcontext_2(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Road network</th>\
+                        <td class="visible-with-data" id="class_label">' + (feature.properties['class_label'] !== null ? autolinker.link(String(feature.properties['class_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Sections</th>\
+                        <td class="visible-with-data" id="n_sections">' + (feature.properties['n_sections'] !== null ? autolinker.link(String(feature.properties['n_sections']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Length (km)</th>\
+                        <td class="visible-with-data" id="length_km">' + (feature.properties['length_km'] !== null ? autolinker.link(String(feature.properties['length_km']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_Mappedroadnetworkcontext_2_0(feature) {
+            switch(String(feature.properties['class_label'])) {
+                case 'Largest mapped component':
+                    return {
+                pane: 'pane_Mappedroadnetworkcontext_2',
+                opacity: 1,
+                color: 'rgba(105,105,105,1.0)',
+                dashArray: '',
+                lineCap: 'round',
+                lineJoin: 'round',
+                weight: 1.0,
+                fillOpacity: 0,
+                interactive: false,
+            }
+                    break;
+                case 'Other mapped components':
+                    return {
+                pane: 'pane_Mappedroadnetworkcontext_2',
+                opacity: 1,
+                color: 'rgba(70,70,70,1.0)',
+                dashArray: '',
+                lineCap: 'round',
+                lineJoin: 'round',
+                weight: 1.0,
+                fillOpacity: 0,
+                interactive: false,
+            }
+                    break;
+            }
+        }
+        map.createPane('pane_Mappedroadnetworkcontext_2');
+        map.getPane('pane_Mappedroadnetworkcontext_2').style.zIndex = 402;
+        map.getPane('pane_Mappedroadnetworkcontext_2').style['mix-blend-mode'] = 'normal';
+        var layer_Mappedroadnetworkcontext_2 = new L.geoJson(json_Mappedroadnetworkcontext_2, {
+            attribution: '',
+            interactive: false,
+            dataVar: 'json_Mappedroadnetworkcontext_2',
+            layerName: 'layer_Mappedroadnetworkcontext_2',
+            pane: 'pane_Mappedroadnetworkcontext_2',
+            onEachFeature: pop_Mappedroadnetworkcontext_2,
+            style: style_Mappedroadnetworkcontext_2_0,
+        });
+        bounds_group.addLayer(layer_Mappedroadnetworkcontext_2);
+        map.addLayer(layer_Mappedroadnetworkcontext_2);
+        function pop_Urbanzones_3(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Urban zone id</th>\
+                        <td class="visible-with-data" id="zone_id">' + (feature.properties['zone_id'] !== null ? autolinker.link(String(feature.properties['zone_id']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Delegation</th>\
+                        <td class="visible-with-data" id="delegation">' + (feature.properties['delegation'] !== null ? autolinker.link(String(feature.properties['delegation']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Zones within 6 km by mapped road (access legs included)</th>\
+                        <td class="visible-with-data" id="n_links_6km">' + (feature.properties['n_links_6km'] !== null ? autolinker.link(String(feature.properties['n_links_6km']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Side of the S6 tested section</th>\
+                        <td class="visible-with-data" id="s6_side">' + (feature.properties['s6_side'] !== null ? autolinker.link(String(feature.properties['s6_side']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Access gap</th>\
+                        <td class="visible-with-data" id="access_label">' + (feature.properties['access_label'] !== null ? autolinker.link(String(feature.properties['access_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Hub trip</th>\
+                        <td class="visible-with-data" id="hub_label">' + (feature.properties['hub_label'] !== null ? autolinker.link(String(feature.properties['hub_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Road component</th>\
+                        <td class="visible-with-data" id="main_label">' + (feature.properties['main_label'] !== null ? autolinker.link(String(feature.properties['main_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_Urbanzones_3_0(feature) {
+            switch(String(feature.properties['main_label'])) {
+                case 'on the largest mapped component':
+                    return {
+                pane: 'pane_Urbanzones_3',
+                opacity: 1,
+                color: 'rgba(60,60,60,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(189,189,189,0.6666666666666666)',
+                interactive: true,
+            }
+                    break;
+                case 'on a smaller mapped component':
+                    return {
+                pane: 'pane_Urbanzones_3',
+                opacity: 1,
+                color: 'rgba(127,39,4,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 2.0, 
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(230,97,1,0.7843137254901961)',
+                interactive: true,
+            }
+                    break;
+            }
+        }
+        map.createPane('pane_Urbanzones_3');
+        map.getPane('pane_Urbanzones_3').style.zIndex = 403;
+        map.getPane('pane_Urbanzones_3').style['mix-blend-mode'] = 'normal';
+        var layer_Urbanzones_3 = new L.geoJson(json_Urbanzones_3, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_Urbanzones_3',
+            layerName: 'layer_Urbanzones_3',
+            pane: 'pane_Urbanzones_3',
+            onEachFeature: pop_Urbanzones_3,
+            style: style_Urbanzones_3_0,
+        });
+        bounds_group.addLayer(layer_Urbanzones_3);
+        map.addLayer(layer_Urbanzones_3);
+        function pop_S1Accessconnectorsestimated_4(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Urban zone id</th>\
+                        <td class="visible-with-data" id="zone_id">' + (feature.properties['zone_id'] !== null ? autolinker.link(String(feature.properties['zone_id']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Delegation</th>\
+                        <td class="visible-with-data" id="delegation">' + (feature.properties['delegation'] !== null ? autolinker.link(String(feature.properties['delegation']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Access gap</th>\
+                        <td class="visible-with-data" id="access_label">' + (feature.properties['access_label'] !== null ? autolinker.link(String(feature.properties['access_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_S1Accessconnectorsestimated_4_0() {
+            return {
+                pane: 'pane_S1Accessconnectorsestimated_4',
+                opacity: 1,
+                color: 'rgba(140,81,10,1.0)',
+                dashArray: '2.0,4.0',
+                lineCap: 'round',
+                lineJoin: 'round',
+                weight: 2.0,
+                fillOpacity: 0,
+                interactive: true,
+            }
+        }
+        map.createPane('pane_S1Accessconnectorsestimated_4');
+        map.getPane('pane_S1Accessconnectorsestimated_4').style.zIndex = 404;
+        map.getPane('pane_S1Accessconnectorsestimated_4').style['mix-blend-mode'] = 'normal';
+        var layer_S1Accessconnectorsestimated_4 = new L.geoJson(json_S1Accessconnectorsestimated_4, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_S1Accessconnectorsestimated_4',
+            layerName: 'layer_S1Accessconnectorsestimated_4',
+            pane: 'pane_S1Accessconnectorsestimated_4',
+            onEachFeature: pop_S1Accessconnectorsestimated_4,
+            style: style_S1Accessconnectorsestimated_4_0,
+        });
+        bounds_group.addLayer(layer_S1Accessconnectorsestimated_4);
+        map.addLayer(layer_S1Accessconnectorsestimated_4);
+        function pop_S1Zonesoffthelargestcomponent_5(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Urban zone id</th>\
+                        <td class="visible-with-data" id="zone_id">' + (feature.properties['zone_id'] !== null ? autolinker.link(String(feature.properties['zone_id']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Delegation</th>\
+                        <td class="visible-with-data" id="delegation">' + (feature.properties['delegation'] !== null ? autolinker.link(String(feature.properties['delegation']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Access gap</th>\
+                        <td class="visible-with-data" id="access_label">' + (feature.properties['access_label'] !== null ? autolinker.link(String(feature.properties['access_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Hub trip</th>\
+                        <td class="visible-with-data" id="hub_label">' + (feature.properties['hub_label'] !== null ? autolinker.link(String(feature.properties['hub_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Road component</th>\
+                        <td class="visible-with-data" id="main_label">' + (feature.properties['main_label'] !== null ? autolinker.link(String(feature.properties['main_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_S1Zonesoffthelargestcomponent_5_0() {
+            return {
+                pane: 'pane_S1Zonesoffthelargestcomponent_5',
+                radius: 10.0,
+                opacity: 1,
+                color: 'rgba(127,39,4,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 3.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(0,0,0,0.0)',
+                interactive: true,
+            }
+        }
+        map.createPane('pane_S1Zonesoffthelargestcomponent_5');
+        map.getPane('pane_S1Zonesoffthelargestcomponent_5').style.zIndex = 405;
+        map.getPane('pane_S1Zonesoffthelargestcomponent_5').style['mix-blend-mode'] = 'normal';
+        var layer_S1Zonesoffthelargestcomponent_5 = new L.geoJson(json_S1Zonesoffthelargestcomponent_5, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_S1Zonesoffthelargestcomponent_5',
+            layerName: 'layer_S1Zonesoffthelargestcomponent_5',
+            pane: 'pane_S1Zonesoffthelargestcomponent_5',
+            onEachFeature: pop_S1Zonesoffthelargestcomponent_5,
+            pointToLayer: function (feature, latlng) {
+                var context = {
+                    feature: feature,
+                    variables: {}
+                };
+                return L.circleMarker(latlng, style_S1Zonesoffthelargestcomponent_5_0(feature));
+            },
+        });
+        bounds_group.addLayer(layer_S1Zonesoffthelargestcomponent_5);
+        map.addLayer(layer_S1Zonesoffthelargestcomponent_5);
+        function pop_S1Accessgapofurbanzonesm_6(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Urban zone id</th>\
+                        <td class="visible-with-data" id="zone_id">' + (feature.properties['zone_id'] !== null ? autolinker.link(String(feature.properties['zone_id']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Delegation</th>\
+                        <td class="visible-with-data" id="delegation">' + (feature.properties['delegation'] !== null ? autolinker.link(String(feature.properties['delegation']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Zones within 6 km by mapped road (access legs included)</th>\
+                        <td class="visible-with-data" id="n_links_6km">' + (feature.properties['n_links_6km'] !== null ? autolinker.link(String(feature.properties['n_links_6km']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Side of the S6 tested section</th>\
+                        <td class="visible-with-data" id="s6_side">' + (feature.properties['s6_side'] !== null ? autolinker.link(String(feature.properties['s6_side']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Access gap</th>\
+                        <td class="visible-with-data" id="access_label">' + (feature.properties['access_label'] !== null ? autolinker.link(String(feature.properties['access_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Hub trip</th>\
+                        <td class="visible-with-data" id="hub_label">' + (feature.properties['hub_label'] !== null ? autolinker.link(String(feature.properties['hub_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Road component</th>\
+                        <td class="visible-with-data" id="main_label">' + (feature.properties['main_label'] !== null ? autolinker.link(String(feature.properties['main_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_S1Accessgapofurbanzonesm_6_0(feature) {
+            if (feature.properties['road_access_m'] >= 0.000000 && feature.properties['road_access_m'] <= 10.000000 ) {
+                return {
+                pane: 'pane_S1Accessgapofurbanzonesm_6',
+                radius: 5.2,
+                opacity: 1,
+                color: 'rgba(40,40,40,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(255,255,178,1.0)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['road_access_m'] >= 10.000000 && feature.properties['road_access_m'] <= 25.000000 ) {
+                return {
+                pane: 'pane_S1Accessgapofurbanzonesm_6',
+                radius: 5.2,
+                opacity: 1,
+                color: 'rgba(40,40,40,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(254,204,92,1.0)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['road_access_m'] >= 25.000000 && feature.properties['road_access_m'] <= 50.000000 ) {
+                return {
+                pane: 'pane_S1Accessgapofurbanzonesm_6',
+                radius: 5.2,
+                opacity: 1,
+                color: 'rgba(40,40,40,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(253,141,60,1.0)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['road_access_m'] >= 50.000000 && feature.properties['road_access_m'] <= 100.000000 ) {
+                return {
+                pane: 'pane_S1Accessgapofurbanzonesm_6',
+                radius: 5.2,
+                opacity: 1,
+                color: 'rgba(40,40,40,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(240,59,32,1.0)',
+                interactive: true,
+            }
+            }
+            if (feature.properties['road_access_m'] >= 100.000000 && feature.properties['road_access_m'] <= 500.000000 ) {
+                return {
+                pane: 'pane_S1Accessgapofurbanzonesm_6',
+                radius: 5.2,
+                opacity: 1,
+                color: 'rgba(40,40,40,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 1.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(189,0,38,1.0)',
+                interactive: true,
+            }
+            }
+        }
+        map.createPane('pane_S1Accessgapofurbanzonesm_6');
+        map.getPane('pane_S1Accessgapofurbanzonesm_6').style.zIndex = 406;
+        map.getPane('pane_S1Accessgapofurbanzonesm_6').style['mix-blend-mode'] = 'normal';
+        var layer_S1Accessgapofurbanzonesm_6 = new L.geoJson(json_S1Accessgapofurbanzonesm_6, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_S1Accessgapofurbanzonesm_6',
+            layerName: 'layer_S1Accessgapofurbanzonesm_6',
+            pane: 'pane_S1Accessgapofurbanzonesm_6',
+            onEachFeature: pop_S1Accessgapofurbanzonesm_6,
+            pointToLayer: function (feature, latlng) {
+                var context = {
+                    feature: feature,
+                    variables: {}
+                };
+                return L.circleMarker(latlng, style_S1Accessgapofurbanzonesm_6_0(feature));
+            },
+        });
+        bounds_group.addLayer(layer_S1Accessgapofurbanzonesm_6);
+        map.addLayer(layer_S1Accessgapofurbanzonesm_6);
+        function pop_Unverifiedshortcuthypotheses_7(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Zone pair</th>\
+                        <td class="visible-with-data" id="pair_id">' + (feature.properties['pair_id'] !== null ? autolinker.link(String(feature.properties['pair_id']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Status</th>\
+                        <td class="visible-with-data" id="status">' + (feature.properties['status'] !== null ? autolinker.link(String(feature.properties['status']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <td class="visible-with-data" id="label" colspan="2"><strong>S3 shortcut hypothesis</strong><br />' + (feature.properties['label'] !== null ? autolinker.link(String(feature.properties['label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_Unverifiedshortcuthypotheses_7_0() {
+            return {
+                pane: 'pane_Unverifiedshortcuthypotheses_7',
+                opacity: 1,
+                color: 'rgba(122,1,119,0.5882352941176471)',
+                dashArray: '8.0,4.0',
+                lineCap: 'round',
+                lineJoin: 'round',
+                weight: 2.0,
+                fillOpacity: 0,
+                interactive: true,
+            }
+        }
+        map.createPane('pane_Unverifiedshortcuthypotheses_7');
+        map.getPane('pane_Unverifiedshortcuthypotheses_7').style.zIndex = 407;
+        map.getPane('pane_Unverifiedshortcuthypotheses_7').style['mix-blend-mode'] = 'normal';
+        var layer_Unverifiedshortcuthypotheses_7 = new L.geoJson(json_Unverifiedshortcuthypotheses_7, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_Unverifiedshortcuthypotheses_7',
+            layerName: 'layer_Unverifiedshortcuthypotheses_7',
+            pane: 'pane_Unverifiedshortcuthypotheses_7',
+            onEachFeature: pop_Unverifiedshortcuthypotheses_7,
+            style: style_Unverifiedshortcuthypotheses_7_0,
+        });
+        bounds_group.addLayer(layer_Unverifiedshortcuthypotheses_7);
+        map.addLayer(layer_Unverifiedshortcuthypotheses_7);
+        function pop_S7S8hubandS6removedjunction_8(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Role</th>\
+                        <td class="visible-with-data" id="role">' + (feature.properties['role'] !== null ? autolinker.link(String(feature.properties['role']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Junction id</th>\
+                        <td class="visible-with-data" id="node_label">' + (feature.properties['node_label'] !== null ? autolinker.link(String(feature.properties['node_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Degree</th>\
+                        <td class="visible-with-data" id="degree">' + (feature.properties['degree'] !== null ? autolinker.link(String(feature.properties['degree']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <td class="visible-with-data" id="note" colspan="2"><strong>Note</strong><br />' + (feature.properties['note'] !== null ? autolinker.link(String(feature.properties['note']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_S7S8hubandS6removedjunction_8_0(feature) {
+            switch(String(feature.properties['role'])) {
+                case 'S6 removed junction':
+                    return {
+                pane: 'pane_S7S8hubandS6removedjunction_8',
+                shape: 'square',
+                radius: 8.4,
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 2.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(0,0,0,1.0)',
+                interactive: true,
+            }
+                    break;
+                case 'S7-S8 hub junction at the largest urban zone':
+                    return {
+                pane: 'pane_S7S8hubandS6removedjunction_8',
+                shape: 'diamond',
+                radius: 9.2,
+                opacity: 1,
+                color: 'rgba(0,0,0,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 3.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(0,0,0,0.0)',
+                interactive: true,
+            }
+                    break;
+                case 'Secondary hub reference nearest the governorate centroid':
+                    return {
+                pane: 'pane_S7S8hubandS6removedjunction_8',
+                shape: 'triangle',
+                radius: 8.4,
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 2.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(120,120,120,1.0)',
+                interactive: true,
+            }
+                    break;
+            }
+        }
+        map.createPane('pane_S7S8hubandS6removedjunction_8');
+        map.getPane('pane_S7S8hubandS6removedjunction_8').style.zIndex = 408;
+        map.getPane('pane_S7S8hubandS6removedjunction_8').style['mix-blend-mode'] = 'normal';
+        var layer_S7S8hubandS6removedjunction_8 = new L.geoJson(json_S7S8hubandS6removedjunction_8, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_S7S8hubandS6removedjunction_8',
+            layerName: 'layer_S7S8hubandS6removedjunction_8',
+            pane: 'pane_S7S8hubandS6removedjunction_8',
+            onEachFeature: pop_S7S8hubandS6removedjunction_8,
+            pointToLayer: function (feature, latlng) {
+                var context = {
+                    feature: feature,
+                    variables: {}
+                };
+                return L.shapeMarker(latlng, style_S7S8hubandS6removedjunction_8_0(feature));
+            },
+        });
+        bounds_group.addLayer(layer_S7S8hubandS6removedjunction_8);
+        map.addLayer(layer_S7S8hubandS6removedjunction_8);
+        function pop_S2Importantjunctions_9(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <th scope="row">Rank</th>\
+                        <td class="visible-with-data" id="rank">' + (feature.properties['rank'] !== null ? autolinker.link(String(feature.properties['rank']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Junction id</th>\
+                        <td class="visible-with-data" id="node_label">' + (feature.properties['node_label'] !== null ? autolinker.link(String(feature.properties['node_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Degree</th>\
+                        <td class="visible-with-data" id="degree">' + (feature.properties['degree'] !== null ? autolinker.link(String(feature.properties['degree']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Articulation point (1 = yes, 0 = no)</th>\
+                        <td class="visible-with-data" id="is_articulation">' + (feature.properties['is_articulation'] !== null ? autolinker.link(String(feature.properties['is_articulation']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Louvain community (S2, topology only)</th>\
+                        <td class="visible-with-data" id="community">' + (feature.properties['community'] !== null ? autolinker.link(String(feature.properties['community']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Delegation</th>\
+                        <td class="visible-with-data" id="delegation">' + (feature.properties['delegation'] !== null ? autolinker.link(String(feature.properties['delegation']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <td class="visible-with-data" id="score_label" colspan="2"><strong>Sampled weighted betweenness</strong><br />' + (feature.properties['score_label'] !== null ? autolinker.link(String(feature.properties['score_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_S2Importantjunctions_9_0() {
+            return {
+                pane: 'pane_S2Importantjunctions_9',
+                radius: 9.6,
+                opacity: 1,
+                color: 'rgba(255,255,255,1.0)',
+                dashArray: '',
+                lineCap: 'butt',
+                lineJoin: 'miter',
+                weight: 2.0,
+                fill: true,
+                fillOpacity: 1,
+                fillColor: 'rgba(8,81,156,1.0)',
+                interactive: true,
+            }
+        }
+        map.createPane('pane_S2Importantjunctions_9');
+        map.getPane('pane_S2Importantjunctions_9').style.zIndex = 409;
+        map.getPane('pane_S2Importantjunctions_9').style['mix-blend-mode'] = 'normal';
+        var layer_S2Importantjunctions_9 = new L.geoJson(json_S2Importantjunctions_9, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_S2Importantjunctions_9',
+            layerName: 'layer_S2Importantjunctions_9',
+            pane: 'pane_S2Importantjunctions_9',
+            onEachFeature: pop_S2Importantjunctions_9,
+            pointToLayer: function (feature, latlng) {
+                var context = {
+                    feature: feature,
+                    variables: {}
+                };
+                return L.circleMarker(latlng, style_S2Importantjunctions_9_0(feature));
+            },
+        });
+        bounds_group.addLayer(layer_S2Importantjunctions_9);
+        map.addLayer(layer_S2Importantjunctions_9);
+        function pop_S6Criticalroadsections_10(feature, layer) {
+            var popupContent = '<table>\
+                    <tr>\
+                        <td class="visible-with-data" id="edge_label" colspan="2"><strong>Section id</strong><br />' + (feature.properties['edge_label'] !== null ? autolinker.link(String(feature.properties['edge_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Role</th>\
+                        <td class="visible-with-data" id="role">' + (feature.properties['role'] !== null ? autolinker.link(String(feature.properties['role']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Corridor rank</th>\
+                        <td class="visible-with-data" id="corridor_rank">' + (feature.properties['corridor_rank'] !== null ? autolinker.link(String(feature.properties['corridor_rank']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <th scope="row">Section length (m)</th>\
+                        <td class="visible-with-data" id="length_m">' + (feature.properties['length_m'] !== null ? autolinker.link(String(feature.properties['length_m']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                    <tr>\
+                        <td class="visible-with-data" id="impact_label" colspan="2"><strong>Impact</strong><br />' + (feature.properties['impact_label'] !== null ? autolinker.link(String(feature.properties['impact_label']).replace(/'/g, '\'').toLocaleString()) : '') + '</td>\
+                    </tr>\
+                </table>';
+            var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+			layer.on('popupopen', function(e) {
+				addClassToPopupIfMedia(content, e.popup);
+			});
+			layer.bindPopup(content, { maxHeight: 400 });
+        }
+
+        function style_S6Criticalroadsections_10_0(feature) {
+            switch(String(feature.properties['role'])) {
+                case 'S6 tested cut section':
+                    return {
+                pane: 'pane_S6Criticalroadsections_10',
+                opacity: 1,
+                color: 'rgba(215,25,28,1.0)',
+                dashArray: '',
+                lineCap: 'round',
+                lineJoin: 'round',
+                weight: 9.0,
+                fillOpacity: 0,
+                interactive: true,
+            }
+                    break;
+                case 'identified cut corridor':
+                    return {
+                pane: 'pane_S6Criticalroadsections_10',
+                opacity: 1,
+                color: 'rgba(0,0,0,1.0)',
+                dashArray: '',
+                lineCap: 'round',
+                lineJoin: 'round',
+                weight: 5.0,
+                fillOpacity: 0,
+                interactive: true,
+            }
+                    break;
+                case 'same cut corridor as the tested section':
+                    return {
+                pane: 'pane_S6Criticalroadsections_10',
+                opacity: 1,
+                color: 'rgba(139,0,0,1.0)',
+                dashArray: '',
+                lineCap: 'round',
+                lineJoin: 'round',
+                weight: 5.0,
+                fillOpacity: 0,
+                interactive: true,
+            }
+                    break;
+            }
+        }
+        map.createPane('pane_S6Criticalroadsections_10');
+        map.getPane('pane_S6Criticalroadsections_10').style.zIndex = 410;
+        map.getPane('pane_S6Criticalroadsections_10').style['mix-blend-mode'] = 'normal';
+        var layer_S6Criticalroadsections_10 = new L.geoJson(json_S6Criticalroadsections_10, {
+            attribution: '',
+            interactive: true,
+            dataVar: 'json_S6Criticalroadsections_10',
+            layerName: 'layer_S6Criticalroadsections_10',
+            pane: 'pane_S6Criticalroadsections_10',
+            onEachFeature: pop_S6Criticalroadsections_10,
+            style: style_S6Criticalroadsections_10_0,
+        });
+        bounds_group.addLayer(layer_S6Criticalroadsections_10);
+        map.addLayer(layer_S6Criticalroadsections_10);
+        var overlaysTree = [
+            {label: 'S6 Critical road sections<br /><table><tr><td style="text-align: center;"><img src="legend/S6Criticalroadsections_10_S6testedcutsection0.png" /></td><td>S6 tested cut section</td></tr><tr><td style="text-align: center;"><img src="legend/S6Criticalroadsections_10_Identifiedcutcorridor1.png" /></td><td>Identified cut corridor</td></tr><tr><td style="text-align: center;"><img src="legend/S6Criticalroadsections_10_Samecutcorridorasthetestedsection2.png" /></td><td>Same cut corridor as the tested section</td></tr></table>', layer: layer_S6Criticalroadsections_10},
+            {label: '<img src="legend/S2Importantjunctions_9.png" /> S2 Important junctions', layer: layer_S2Importantjunctions_9},
+            {label: 'S7-S8 hub and S6 removed junction<br /><table><tr><td style="text-align: center;"><img src="legend/S7S8hubandS6removedjunction_8_S6removedjunction0.png" /></td><td>S6 removed junction</td></tr><tr><td style="text-align: center;"><img src="legend/S7S8hubandS6removedjunction_8_S7S8hubjunctionlargesturbanzone1.png" /></td><td>S7-S8 hub junction (largest urban zone)</td></tr><tr><td style="text-align: center;"><img src="legend/S7S8hubandS6removedjunction_8_Secondaryhubreferencecentroid2.png" /></td><td>Secondary hub reference (centroid)</td></tr></table>', layer: layer_S7S8hubandS6removedjunction_8},
+            {label: '<img src="legend/Unverifiedshortcuthypotheses_7.png" /> Unverified shortcut hypotheses', layer: layer_Unverifiedshortcuthypotheses_7},
+            {label: 'S1 Access gap of urban zones (m)<br /><table><tr><td style="text-align: center;"><img src="legend/S1Accessgapofurbanzonesm_6_010m0.png" /></td><td>0 - 10 m</td></tr><tr><td style="text-align: center;"><img src="legend/S1Accessgapofurbanzonesm_6_1025m1.png" /></td><td>10 - 25 m</td></tr><tr><td style="text-align: center;"><img src="legend/S1Accessgapofurbanzonesm_6_2550m2.png" /></td><td>25 - 50 m</td></tr><tr><td style="text-align: center;"><img src="legend/S1Accessgapofurbanzonesm_6_50100m3.png" /></td><td>50 - 100 m</td></tr><tr><td style="text-align: center;"><img src="legend/S1Accessgapofurbanzonesm_6_100500m4.png" /></td><td>100 - 500 m</td></tr></table>', layer: layer_S1Accessgapofurbanzonesm_6},
+            {label: '<img src="legend/S1Zonesoffthelargestcomponent_5.png" /> S1 Zones off the largest component', layer: layer_S1Zonesoffthelargestcomponent_5},
+            {label: '<img src="legend/S1Accessconnectorsestimated_4.png" /> S1 Access connectors (estimated)', layer: layer_S1Accessconnectorsestimated_4},
+            {label: 'Urban zones<br /><table><tr><td style="text-align: center;"><img src="legend/Urbanzones_3_Onthelargestmappedcomponent0.png" /></td><td>On the largest mapped component</td></tr><tr><td style="text-align: center;"><img src="legend/Urbanzones_3_Onasmallermappedcomponent1.png" /></td><td>On a smaller mapped component</td></tr></table>', layer: layer_Urbanzones_3},
+            {label: 'Mapped road network (context)<br /><table><tr><td style="text-align: center;"><img src="legend/Mappedroadnetworkcontext_2_Largestmappedcomponent0.png" /></td><td>Largest mapped component</td></tr><tr><td style="text-align: center;"><img src="legend/Mappedroadnetworkcontext_2_Othermappedcomponents1.png" /></td><td>Other mapped components</td></tr></table>', layer: layer_Mappedroadnetworkcontext_2},
+            {label: 'S8 Delegations: mean access gap (m)<br /><table><tr><td style="text-align: center;"><img src="legend/S8Delegationsmeanaccessgapm_1_1020m0.png" /></td><td>10 - 20 m</td></tr><tr><td style="text-align: center;"><img src="legend/S8Delegationsmeanaccessgapm_1_2030m1.png" /></td><td>20 - 30 m</td></tr><tr><td style="text-align: center;"><img src="legend/S8Delegationsmeanaccessgapm_1_3040m2.png" /></td><td>30 - 40 m</td></tr><tr><td style="text-align: center;"><img src="legend/S8Delegationsmeanaccessgapm_1_4050m3.png" /></td><td>40 - 50 m</td></tr><tr><td style="text-align: center;"><img src="legend/S8Delegationsmeanaccessgapm_1_50110m4.png" /></td><td>50 - 110 m</td></tr></table>', layer: layer_S8Delegationsmeanaccessgapm_1},
+            {label: "OpenStreetMap", layer: layer_OpenStreetMap_0},]
+        var lay = L.control.layers.tree(null, overlaysTree,{
+            //namedToggle: true,
+            //selectorBack: false,
+            //closedSymbol: '&#8862; &#x1f5c0;',
+            //openedSymbol: '&#8863; &#x1f5c1;',
+            //collapseAll: 'Collapse all',
+            //expandAll: 'Expand all',
+            collapsed: false, 
+        });
+        lay.addTo(map);
+		document.addEventListener("DOMContentLoaded", function() {
+            // set new Layers List height which considers toggle icon
+            function newLayersListHeight() {
+                var layerScrollbarElement = document.querySelector('.leaflet-control-layers-scrollbar');
+                if (layerScrollbarElement) {
+                    var layersListElement = document.querySelector('.leaflet-control-layers-list');
+                    var originalHeight = layersListElement.style.height 
+                        || window.getComputedStyle(layersListElement).height;
+                    var newHeight = parseFloat(originalHeight) - 50;
+                    layersListElement.style.height = newHeight + 'px';
+                }
+            }
+            var isLayersListExpanded = true;
+            var controlLayersElement = document.querySelector('.leaflet-control-layers');
+            var toggleLayerControl = document.querySelector('.leaflet-control-layers-toggle');
+            // toggle Collapsed/Expanded and apply new Layers List height
+            toggleLayerControl.addEventListener('click', function() {
+                if (isLayersListExpanded) {
+                    controlLayersElement.classList.remove('leaflet-control-layers-expanded');
+                } else {
+                    controlLayersElement.classList.add('leaflet-control-layers-expanded');
+                }
+                isLayersListExpanded = !isLayersListExpanded;
+                newLayersListHeight()
+            });	
+			// apply new Layers List height if toggle layerstree
+			if (controlLayersElement) {
+				controlLayersElement.addEventListener('click', function(event) {
+					var toggleLayerHeaderPointer = event.target.closest('.leaflet-layerstree-header-pointer span');
+					if (toggleLayerHeaderPointer) {
+						newLayersListHeight();
+					}
+				});
+			}
+            // Collapsed/Expanded at Start to apply new height
+            setTimeout(function() {
+                toggleLayerControl.click();
+            }, 10);
+            setTimeout(function() {
+                toggleLayerControl.click();
+            }, 10);
+            // Collapsed touch/small screen
+            var isSmallScreen = window.innerWidth < 650;
+            if (isSmallScreen) {
+                setTimeout(function() {
+                    controlLayersElement.classList.remove('leaflet-control-layers-expanded');
+                    isLayersListExpanded = !isLayersListExpanded;
+                }, 500);
+            }  
+        });       
+        setBounds();
+        var i = 0;
+        layer_S8Delegationsmeanaccessgapm_1.eachLayer(function(layer) {
+            var context = {
+                feature: layer.feature,
+                variables: {}
+            };
+            layer.bindTooltip((layer.feature.properties['delegation'] !== null?String('<div style="color: #333333; font-size: 8pt; font-family: \'Arial\', sans-serif;">' + layer.feature.properties['delegation']).replace(/\\n/g, '<br>') + '</div>':''), {permanent: true, offset: [-0, -16], className: 'css_S8Delegationsmeanaccessgapm_1'});
+            labels.push(layer);
+            totalMarkers += 1;
+              layer.added = true;
+              addLabel(layer, i);
+              i++;
+        });
+        resetLabels([layer_S8Delegationsmeanaccessgapm_1]);
+        map.on("zoomend", function(){
+            resetLabels([layer_S8Delegationsmeanaccessgapm_1]);
+        });
+        map.on("layeradd", function(){
+            resetLabels([layer_S8Delegationsmeanaccessgapm_1]);
+        });
+        map.on("layerremove", function(){
+            resetLabels([layer_S8Delegationsmeanaccessgapm_1]);
+        });
+        </script>        
+        <script src="./custom_code/custom.js"></script>
+    </body>
+</html>
